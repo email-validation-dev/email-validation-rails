@@ -1,0 +1,8 @@
+en:
+  errors:
+    messages:
+      email_invalid: "cannot receive email. Please check it for typos"
+      email_disposable: "must be a permanent address, not a disposable one"
+      email_catch_all: "could not be confirmed. Please use another address"
+      email_unknown: "could not be confirmed. Please try again or use another address"
+      email_unavailable: "could not be checked right now. Please try again in a moment"
