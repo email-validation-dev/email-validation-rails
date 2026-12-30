@@ -7,10 +7,10 @@ An ActiveModel validator that fails addresses that cannot receive email, checked
 class User < ApplicationRecord
   # checked only when the address is new or changed
   validates :email, presence: true,
-    deliverable_email: { if: :will_save_change_to_email? }
+    deliverable_email: { stop_on_remove: true, if: :will_save_change_to_email? }
 
   validates :work_email, allow_blank: true,
-    deliverable_email: { fail_on: %w[invalid disposable], fail_open: false,
+    deliverable_email: { fail_on: %w[invalid disposable], stop_on_remove: true, fail_open: false,
                          if: :will_save_change_to_work_email? }
 end
 ```
@@ -18,7 +18,7 @@ end
 Rails runs a model's validations at every save. A user whose mailbox has died since must still be able to save a new
 password, so an address that has not changed is not checked again. The `if:` says so where everybody reads it, and from
 version 0.2.2 the validator leaves an unchanged address of a saved record alone also without it. A form object that is
-not an Active Record model has no `will_save_change_to_…?`: write `deliverable_email: true` there.
+not an Active Record model has no `will_save_change_to_…?`: write `deliverable_email: { stop_on_remove: true }` there.
 
 Docs: https://email-validation.org/docs/guides/rails/. ActiveModel 7.1 or newer and Ruby 3.3 or later (tested
 with ActiveModel 8.1); works in any ActiveModel class, with or without Rails.
@@ -48,6 +48,7 @@ EmailValidation::Rails.configure do |c|
                                               # (plain http only to localhost, 127.0.0.1 or [::1]; set but empty: no check)
   c.fail_on = %w[invalid]                      # catch_all and unknown pass unless listed
   c.block_disposable = false                   # true: also fail disposable addresses
+  c.stop_on_remove = true                      # also fail every address to `remove` (default: false)
   c.fail_open = true                           # a check that cannot finish passes
   c.timeout = 5                                # seconds the API may spend
   c.client_timeout = 8                         # seconds this app waits
@@ -60,6 +61,9 @@ end
 
 ## What it does
 
+- **Stop on remove.** `stop_on_remove: true` (or `c.stop_on_remove = true` for every validator) also fails every address
+  whose action is `remove`, whatever its status and whatever `fail_on` says: a known spam trap or complainer is `valid`
+  with `remove`. An `unknown` result never fails by it. The default is `false`.
 - **Fail open.** A check that cannot finish (a timeout, no connection, a 5xx or 429 answer, no credits, no key) lets
   the address through and writes a warning to `Rails.logger` with the error code and request id, never the address.
   With `fail_open: false` the field gets the error `email_unavailable`.
@@ -68,7 +72,7 @@ end
 - **One charge per address.** Each completed check costs one credit; `unknown` results, malformed addresses and the
   test addresses on `sandbox.email-validation.org` are free. A result is kept in `Rails.cache` under a SHA-256 hash
   of the trimmed, lower-cased address, so a form sent again is not charged again. `unknown` results are not kept.
-- **Messages.** The error types `email_invalid`, `email_disposable`, `email_catch_all`, `email_unknown` and
+- **Messages.** The error types `email_invalid`, `email_disposable`, `email_refused`, `email_catch_all`, `email_unknown` and
   `email_unavailable`, with English messages under `errors.messages` (`config/locales/en.yml`): translate or override
   them in your locale files, or pass `message:`. They never show the API's own error text.
 

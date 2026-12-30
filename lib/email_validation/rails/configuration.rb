@@ -13,6 +13,9 @@ module EmailValidation
       # +fail_on+: the statuses that fail (catch_all and unknown pass unless listed). +block_disposable+: also fail
       # disposable addresses.
       attr_accessor :fail_on, :block_disposable
+      # +stop_on_remove+: true also fails every address whose action is +remove+, whatever its status (a known spam trap is
+      # +valid+). Default false.
+      attr_accessor :stop_on_remove
       # +fail_open+: a check that cannot finish (timeout, no connection, a 5xx or 429 answer, no credits, no key)
       # passes and logs a warning; false fails the field with the "unavailable" message.
       attr_accessor :fail_open
@@ -28,6 +31,7 @@ module EmailValidation
       def initialize
         @fail_on = %w[invalid]
         @block_disposable = false
+        @stop_on_remove = false
         @fail_open = true
         @timeout = 5
         @client_timeout = 8
@@ -78,13 +82,21 @@ module EmailValidation
       # error trackers.
       def inspect
         "#<#{self.class.name} api_key=#{api_key ? "[hidden]" : "nil"} base_url=#{base_url.inspect} " \
-          "fail_on=#{fail_on.inspect} block_disposable=#{block_disposable.inspect} fail_open=#{fail_open.inspect} " \
+          "fail_on=#{fail_on.inspect} block_disposable=#{block_disposable.inspect} " \
+          "stop_on_remove=#{stop_on_remove.inspect} fail_open=#{fail_open.inspect} " \
           "timeout=#{timeout.inspect} client_timeout=#{client_timeout.inspect} cache_ttl=#{cache_ttl.inspect}>"
       end
       alias to_s inspect
 
       def pretty_print(pp)
         pp.text(inspect)
+      end
+
+      # A true or false setting: anything else is a mistake, never "off".
+      def self.boolean(value, name)
+        return value if [true, false].include?(value)
+
+        raise ArgumentError, "email-validation: #{name} must be true or false; got #{value.inspect}"
       end
 
       def self.statuses(list)

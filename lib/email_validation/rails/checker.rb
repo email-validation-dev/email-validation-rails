@@ -8,6 +8,11 @@ module EmailValidation
     class Checker
       # The verdict when the check could not finish and the validator fails closed.
       UNAVAILABLE = "unavailable"
+      # The verdict for a +valid+ address that fails only for its action (+stop_on_remove+).
+      REFUSED = "refused"
+      # Behind the status in the cache where a validator stops on remove: the action was looked at, and was it +remove+.
+      KEPT_ACTION = ".2"
+      KEPT_REMOVE = ".2.remove"
       # A full mailbox and a +catch_all+ may soon be another answer: kept this long at most, whatever +cache_ttl+ says.
       ASK_AGAIN_S = 86_400
       # The API's own syntax rules, so a malformed address is refused here and never sent; each refuses only what the
@@ -60,21 +65,27 @@ module EmailValidation
         "email-validation:#{Digest::SHA256.hexdigest("#{@config.base_url}|#{self.class.normalise(email)}")}"
       end
 
-      # nil when the value passes; else a failing status, or "unavailable".
-      def verdict(value, fail_on: nil, fail_open: nil)
+      # nil when the value passes; else a failing status, "refused" (a +valid+ address, only for its action), or
+      # "unavailable".
+      def verdict(value, fail_on: nil, fail_open: nil, stop_on_remove: nil)
         failing = fail_on.nil? ? @config.default_fail_on : Configuration.statuses(fail_on)
+        removes = Configuration.boolean(stop_on_remove.nil? ? @config.stop_on_remove : stop_on_remove, "stop_on_remove")
+        # what is not an address is "invalid" with the action "remove" for the API too
+        malformed = removes || failing.include?("invalid") ? "invalid" : nil
         return nil if value.nil?
-        return failing.include?("invalid") ? "invalid" : nil unless value.is_a?(String)
+        return malformed unless value.is_a?(String)
 
         email = self.class.trimmed(value)
         return nil if email == "" # empty is presence's decision
         # not an address the API would check (it refuses it as malformed): nothing is sent
-        return failing.include?("invalid") ? "invalid" : nil unless email && self.class.shaped?(email)
+        return malformed unless email && self.class.shaped?(email)
 
-        status = status(email, fail_open.nil? ? @config.fail_open : fail_open)
-        return nil if status.nil?
+        status, remove = answer(email, fail_open.nil? ? @config.fail_open : fail_open, removes, failing)
+        return status if status.nil? || status == UNAVAILABLE || failing.include?(status)
+        # never an unknown result, nor an answer without an action or with one we do not know
+        return nil unless removes && remove && status != "unknown"
 
-        status == UNAVAILABLE || failing.include?(status) ? status : nil
+        status == "valid" ? REFUSED : status
       end
 
       # Never the key: the settings show it as "[hidden]", and the checker keeps only a hash of it.
@@ -89,11 +100,24 @@ module EmailValidation
 
       private
 
-      def status(email, fail_open)
+      # The status a kept entry gives and whether its action was +remove+ (nil: nobody looked), or nil.
+      def from_kept(kept)
+        return nil unless kept.is_a?(String)
+
+        (["valid"] + Configuration::FAILABLE).each do |status|
+          return [status, nil] if kept == status
+          return [status, kept == status + KEPT_REMOVE] if [status + KEPT_ACTION, status + KEPT_REMOVE].include?(kept)
+        end
+        nil
+      end
+
+      # The status and whether the action is +remove+. With +removes+, an answer kept by a validator that did not look at
+      # the action is asked for again, unless its status fails anyway.
+      def answer(email, fail_open, removes, failing)
         cache = @config.cache
         key = cache_key(email)
-        cached = cache&.read(key)
-        return cached if cached.is_a?(String) && (["valid"] + Configuration::FAILABLE).include?(cached)
+        cached = from_kept(cache&.read(key))
+        return cached if cached && !(removes && cached.last.nil? && !failing.include?(cached.first))
 
         api_key = @config.api_key
         return unfinished(fail_open, code: "no_api_key") if api_key.nil?
@@ -114,9 +138,10 @@ module EmailValidation
         if cache && (["valid"] + Configuration::FAILABLE - ["unknown"]).include?(result.status)
           soon = result.status == "catch_all" || result.reason == "mailbox_full"
           ttl = Integer(@config.cache_ttl)
-          cache.write(key, result.status, expires_in: soon ? [ttl, ASK_AGAIN_S].min : ttl)
+          mark = result.action == "remove" ? KEPT_REMOVE : KEPT_ACTION
+          cache.write(key, removes ? result.status + mark : result.status, expires_in: soon ? [ttl, ASK_AGAIN_S].min : ttl)
         end
-        result.status
+        [result.status, result.action == "remove"]
       end
 
       # True when +text+ holds 12 or more characters of the key in a row: such a value is never logged.

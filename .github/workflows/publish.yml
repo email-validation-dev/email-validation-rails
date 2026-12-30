@@ -1,0 +1,40 @@
+# Publishes this gem to RubyGems when a version tag is pushed. There is no key anywhere: RubyGems trusts this one workflow
+# of this one repository ("Trusted publisher") and gives it a credential for this run alone. Every action is pinned to a
+# commit.
+name: publish
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  # the same, started by hand on a version tag, when a run did not reach RubyGems
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  rubygems:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the gem's version
+        run: test "$GITHUB_REF_NAME" = "v$(ruby -e 'print Gem::Specification.load(Dir["*.gemspec"].fetch(0)).version')"
+      - name: Build
+        run: gem build ./*.gemspec --strict --output package.gem
+      # before anything from outside runs: the gem on RubyGems is compared with this
+      - name: The file's hash
+        run: sha256sum package.gem | sed 's/^/file sha256 /'
+      - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+      - name: Publish
+        run: gem push package.gem

@@ -3,6 +3,15 @@
 All notable changes to `email-validation-rails`. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the gem uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.6] - 2026-12-30
+
+- `stop_on_remove`: also refuses every address whose result has the action `remove`, whatever its status and whatever
+  `fail_on` says. A known spam trap or complainer is `valid` with the action `remove`; the person gets the error type
+  `email_refused` and a neutral sentence. An `unknown` result is never refused by it. It is off unless you set it, so
+  an update alone refuses nobody else. To turn it on: `deliverable_email: { stop_on_remove: true }` on one validation,
+  or `c.stop_on_remove = true` in the initializer. With it on, an answer kept before may be asked for once more, for
+  one credit. You need not empty your cache.
+
 ## [0.2.5] - 2026-12-23
 
 - A full mailbox and a `catch_all` are kept for 24 hours at most, as in our API, whatever `cache_ttl` says.
